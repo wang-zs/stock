@@ -30,12 +30,12 @@ def load_grid_config(filename='grid_config.csv'):
 
         # 转换已买入价格列表
         grid_df['已买入价格列表'] = grid_df['已买入价格列表'].apply(
-            lambda x: [float(price.strip()) for price in str(x).strip('"').split(',')]
+            lambda x: [float(price.strip()) for price in str(x).strip('"').split(',')] if pd.notna(x) and x != '' and x != 'nan' else []
         )
 
         # 转换已买入数量列表
         grid_df['已买入数量列表'] = grid_df['已买入数量列表'].apply(
-            lambda x: [int(quantity.strip()) for quantity in str(x).strip('"').split(',')]
+            lambda x: [int(quantity.strip()) for quantity in str(x).strip('"').split(',')] if pd.notna(x) and x != '' and x != 'nan' else []
         )
 
         # 转换网格系数列表
@@ -81,7 +81,7 @@ def get_current_price(stock_code):
         return None
 
 
-def check_buy_signal(current_price, grid_prices, bought_prices, threshold=1.02):
+def check_buy_signal(current_price, grid_prices, bought_prices, base_price, threshold=1.02):
     """
     检查买入信号
 
@@ -89,22 +89,27 @@ def check_buy_signal(current_price, grid_prices, bought_prices, threshold=1.02):
         current_price (float): 当前价格
         grid_prices (list): 网格价格列表
         bought_prices (list): 已买入价格列表
+        base_price (float): 基准价格
         threshold (float): 触发阈值
 
     Returns:
         tuple: (是否触发买入信号, 下一个买入价格)
     """
-    # 找出已买入价格的最小值
-    min_bought_price = min(bought_prices)
+    # 如果没有买入记录，使用基准价*网格最大系数作为买入价格
+    if not bought_prices or len(bought_prices) == 0:
+        next_buy_price = max(grid_prices)
+    else:
+        # 找出已买入价格的最小值
+        min_bought_price = min(bought_prices)
 
-    # 找出未买入的网格价格（低于最小买入价的）
-    unbuyed_grids = [price for price in grid_prices if price < min_bought_price]
+        # 找出未买入的网格价格（低于最小买入价的）
+        unbuyed_grids = [price for price in grid_prices if price < min_bought_price]
 
-    if not unbuyed_grids:
-        return False, None
+        if not unbuyed_grids:
+            return False, None
 
-    # 找出最高的未买入网格
-    next_buy_price = max(unbuyed_grids)
+        # 找出最高的未买入网格
+        next_buy_price = max(unbuyed_grids)
 
     # 检查当前价格是否低于目标价格的threshold倍
     if current_price <= next_buy_price * threshold:
@@ -179,7 +184,7 @@ def monitor_grid_trading(grid_config, interval=60):
 
                 # 检查买入信号
                 buy_trigger, next_buy_price = check_buy_signal(
-                    current_price, grid_prices, bought_prices
+                    current_price, grid_prices, bought_prices, base_price
                 )
 
                 # 检查卖出信号
@@ -269,24 +274,33 @@ def analyze_grid_opportunities(grid_config):
         if current_price is None:
             continue
 
-        # 找出已买入价格的最小值
-        min_bought_price = min(bought_prices)
-
-        # 计算未买入网格和已买入网格
-        unbuyed_grids = [price for price in grid_prices if price < min_bought_price]
-        bought_grids = [price for price in grid_prices if price > min_bought_price]
-
-        # 计算机会
-        if unbuyed_grids:
-            next_buy_price = max(unbuyed_grids)
+        # 如果没有买入记录，使用基准价*网格最大系数作为买入价格
+        if not bought_prices or len(bought_prices) == 0:
+            next_buy_price = max(grid_prices)
             buy_distance = (current_price - next_buy_price) / next_buy_price * 100
             buy_trigger_price = next_buy_price * 1.02
             buy_chance = "高" if current_price <= buy_trigger_price else "低"
+            min_bought_price = base_price  # 没有买入时，使用基准价作为参考
+            bought_grids = []  # 没有买入时，已买入网格为空
         else:
-            next_buy_price = None
-            buy_distance = None
-            buy_trigger_price = None
-            buy_chance = "无"
+            # 找出已买入价格的最小值
+            min_bought_price = min(bought_prices)
+
+            # 计算未买入网格和已买入网格
+            unbuyed_grids = [price for price in grid_prices if price < min_bought_price]
+            bought_grids = [price for price in grid_prices if price > min_bought_price]
+
+            # 计算机会
+            if unbuyed_grids:
+                next_buy_price = max(unbuyed_grids)
+                buy_distance = (current_price - next_buy_price) / next_buy_price * 100
+                buy_trigger_price = next_buy_price * 1.02
+                buy_chance = "高" if current_price <= buy_trigger_price else "低"
+            else:
+                next_buy_price = None
+                buy_distance = None
+                buy_trigger_price = None
+                buy_chance = "无"
 
         if bought_grids:
             next_sell_price = min(bought_grids)
